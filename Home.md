@@ -5,3 +5,4 @@
   - [自动配置原理](https://github.com/OnlyXYL/WiklGraph/wiki/SpringBoot%E8%87%AA%E5%8A%A8%E9%85%8D%E7%BD%AE%E5%8E%9F%E7%90%86)
 
 * SpringCloud
+  - [Eureka](https://github.com/OnlyXYL/WiklGraph/wiki/Eureka)
