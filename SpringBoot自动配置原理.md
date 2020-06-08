@@ -218,3 +218,4 @@ public class ElasticsearchProperties {
 ...
 
 ```
+至此，条件都满足的配置类，就实现自动配置了。
