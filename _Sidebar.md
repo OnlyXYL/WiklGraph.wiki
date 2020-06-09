@@ -1,1 +1,1 @@
-WiklGraph wiki
+WiklGraph
