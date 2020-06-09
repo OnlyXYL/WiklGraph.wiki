@@ -1,1 +1,1 @@
-Eureka
+WiklGraph wiki
