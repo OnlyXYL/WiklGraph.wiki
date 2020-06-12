@@ -7,3 +7,4 @@
 * SpringCloud
   - [Eureka](https://github.com/OnlyXYL/WiklGraph/wiki/Eureka)
   - [客户端负载均衡：Spring Cloud Ribbon](https://github.com/OnlyXYL/WiklGraph/wiki/%E5%AE%A2%E6%88%B7%E7%AB%AF%E8%B4%9F%E8%BD%BD%E5%9D%87%E8%A1%A1%EF%BC%9ASpring-Cloud-Ribbon)
+  - [服务容错保护](https://github.com/OnlyXYL/WiklGraph/wiki/%E6%9C%8D%E5%8A%A1%E5%AE%B9%E9%94%99%E4%BF%9D%E6%8A%A4)
