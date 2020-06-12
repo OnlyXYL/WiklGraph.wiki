@@ -101,7 +101,7 @@ public interface LoadBalancerClient extends ServiceInstanceChooser {
 
 ---
 
-#### 顺着 LoadBalancerClient 整理可得：
+#### 3.顺着 LoadBalancerClient 整理可得：
 ```
 ClientHttpRequestInterceptor           LoadBalancerClient
           ↑                                    ↑
@@ -191,7 +191,7 @@ public class LoadBalancerAutoConfiguration {
 * 创建了 RestTemplateCustomizer ，用来给 RestTemplate 添加 LoadBalancerInterceptor;
 * 维护了一个被 @LoadBalanced 修饰的 RestTempalte 列表;
 ---
-#### 3. 接下来继续看 LoadBalancerInerceptor
+#### 4. 接下来继续看拦截器 LoadBalancerInterceptor 
 ```
 /**
  * @author Spencer Gibb
@@ -230,3 +230,4 @@ public class LoadBalancerInterceptor implements ClientHttpRequestInterceptor {
 }
 
 ```
+可以看到拦截器中注入了负载均衡 LoadBalancerClient 的实现。当一个被 @LoadBalanced 修饰的 RestTemplate 发送 HTTP 请求时，会被 LoadBalancerInterceptor 类的 intercept 函数拦截。由于我们在使用 RestTemplate 时，使用服务名作为host。因此，此处可以直接从 HttpRequest 的 URI 对象中通过 getHost() 方法得到服务名，然后调用负载均衡器的 execute 函数，根据服务名来选择实例并发起实际的请求。
