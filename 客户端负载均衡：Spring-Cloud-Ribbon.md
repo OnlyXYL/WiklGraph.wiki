@@ -231,3 +231,48 @@ public class LoadBalancerInterceptor implements ClientHttpRequestInterceptor {
 
 ```
 可以看到拦截器中注入了负载均衡 LoadBalancerClient 的实现。当一个被 @LoadBalanced 修饰的 RestTemplate 发送 HTTP 请求时，会被 LoadBalancerInterceptor 类的 intercept 函数拦截。由于我们在使用 RestTemplate 时，使用服务名作为host。因此，此处可以直接从 HttpRequest 的 URI 对象中通过 getHost() 方法得到服务名，然后调用负载均衡器的 execute 函数，根据服务名来选择实例并发起实际的请求。
+
+---
+
+#### 继续看 LoadBalancerClient 的实现类 RibbonLoadBalancerClient 
+```
+/**
+ * @author Spencer Gibb
+ * @author Dave Syer
+ * @author Ryan Baxter
+ * @author Tim Ysewyn
+ */
+public class RibbonLoadBalancerClient implements LoadBalancerClient {
+
+	private SpringClientFactory clientFactory;
+
+	public RibbonLoadBalancerClient(SpringClientFactory clientFactory) {
+		this.clientFactory = clientFactory;
+	}
+
+	@Override
+	public URI reconstructURI(ServiceInstance instance, URI original) {
+		Assert.notNull(instance, "instance can not be null");
+		String serviceId = instance.getServiceId();
+		RibbonLoadBalancerContext context = this.clientFactory
+				.getLoadBalancerContext(serviceId);
+
+		URI uri;
+		Server server;
+		if (instance instanceof RibbonServer) {
+			RibbonServer ribbonServer = (RibbonServer) instance;
+			server = ribbonServer.getServer();
+			uri = updateToSecureConnectionIfNeeded(original, ribbonServer);
+		}
+		else {
+			server = new Server(instance.getScheme(), instance.getHost(),
+					instance.getPort());
+			IClientConfig clientConfig = clientFactory.getClientConfig(serviceId);
+			ServerIntrospector serverIntrospector = serverIntrospector(serviceId);
+			uri = updateToSecureConnectionIfNeeded(original, clientConfig,
+					serverIntrospector, server);
+		}
+		return context.reconstructURIWithServer(server, uri);
+	}
+...
+}
