@@ -290,6 +290,7 @@ public class RibbonLoadBalancerClient implements LoadBalancerClient {
 	}
 ...
 }
+```
 可以看到 execute 方法的 第一步是根据服务实例，获取一个负载均衡器，而且使用的是 Netfilx 的 ILoadBalancer 接口
 
 **负载均衡器接口**
