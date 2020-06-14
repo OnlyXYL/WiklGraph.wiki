@@ -573,6 +573,7 @@ public class ServiceRequestWrapper extends HttpRequestWrapper {
 
 ```
 这里把通过负载均衡器获取到的具体服务实例处理成具体的请求地址。
+
 ---
 
 **到这里 @LoadBalanced 注解是 RestTemplate 具有负载均衡能力的过程就介绍完了，略有粗糙，见谅！**
