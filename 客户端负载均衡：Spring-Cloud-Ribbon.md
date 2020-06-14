@@ -274,5 +274,302 @@ public class RibbonLoadBalancerClient implements LoadBalancerClient {
 		}
 		return context.reconstructURIWithServer(server, uri);
 	}
+        
+        public <T> T execute(String serviceId, LoadBalancerRequest<T> request, Object hint)
+			throws IOException {
+		ILoadBalancer loadBalancer = getLoadBalancer(serviceId);
+		Server server = getServer(loadBalancer, hint);
+		if (server == null) {
+			throw new IllegalStateException("No instances available for " + serviceId);
+		}
+		RibbonServer ribbonServer = new RibbonServer(serviceId, server,
+				isSecure(server, serviceId),
+				serverIntrospector(serviceId).getMetadata(server));
+
+		return execute(serviceId, ribbonServer, request);
+	}
 ...
 }
+可以看到 execute 方法的 第一步是根据服务实例，获取一个负载均衡器，而且使用的是 Netfilx 的 ILoadBalancer 接口
+
+**负载均衡器接口**
+```
+/**
+ * Interface that defines the operations for a software loadbalancer. A typical
+ * loadbalancer minimally need a set of servers to loadbalance for, a method to
+ * mark a particular server to be out of rotation and a call that will choose a
+ * server from the existing list of server.
+ * 
+ * @author stonse
+ * 
+ */
+public interface ILoadBalancer {
+
+	/**
+	 * Initial list of servers.
+	 * This API also serves to add additional ones at a later time
+	 * The same logical server (host:port) could essentially be added multiple times
+	 * (helpful in cases where you want to give more "weightage" perhaps ..)
+	 * 
+	 * @param newServers new servers to add
+	 */
+	public void addServers(List<Server> newServers);
+	
+	/**
+	 * Choose a server from load balancer.
+	 * 
+	 * @param key An object that the load balancer may use to determine which server to return. null if 
+	 *         the load balancer does not use this parameter.
+	 * @return server chosen
+	 */
+	public Server chooseServer(Object key);
+	
+	/**
+	 * To be called by the clients of the load balancer to notify that a Server is down
+	 * else, the LB will think its still Alive until the next Ping cycle - potentially
+	 * (assuming that the LB Impl does a ping)
+	 * 
+	 * @param server Server to mark as down
+	 */
+	public void markServerDown(Server server);
+	
+	/**
+	 * @deprecated 2016-01-20 This method is deprecated in favor of the
+	 * cleaner {@link #getReachableServers} (equivalent to availableOnly=true)
+	 * and {@link #getAllServers} API (equivalent to availableOnly=false).
+	 *
+	 * Get the current list of servers.
+	 *
+	 * @param availableOnly if true, only live and available servers should be returned
+	 */
+	@Deprecated
+	public List<Server> getServerList(boolean availableOnly);
+
+	/**
+	 * @return Only the servers that are up and reachable.
+     */
+    public List<Server> getReachableServers();
+
+    /**
+     * @return All known servers, both reachable and unreachable.
+     */
+	public List<Server> getAllServers();
+}
+```
+**负载均衡器工厂**
+```
+/**
+ * A factory that creates client, load balancer and client configuration instances. It
+ * creates a Spring ApplicationContext per client name, and extracts the beans that it
+ * needs from there.
+ *
+ * @author Spencer Gibb
+ * @author Dave Syer
+ */
+public class SpringClientFactory extends NamedContextFactory<RibbonClientSpecification> {
+
+	static final String NAMESPACE = "ribbon";
+
+	public SpringClientFactory() {
+		super(RibbonClientConfiguration.class, NAMESPACE, "ribbon.client.name");
+	}
+
+...
+}
+```
+可以看到工厂的构造方法中有一个 RibbonClientConfiguration 负载均衡器配置类
+
+```
+/**
+ * @author Dave Syer
+ * @author Tim Ysewyn
+ */
+@SuppressWarnings("deprecation")
+@Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties
+// Order is important here, last should be the default, first should be optional
+// see
+// https://github.com/spring-cloud/spring-cloud-netflix/issues/2086#issuecomment-316281653
+@Import({ HttpClientConfiguration.class, OkHttpRibbonConfiguration.class,
+		RestClientRibbonConfiguration.class, HttpClientRibbonConfiguration.class })
+public class RibbonClientConfiguration {
+	@Bean
+	@ConditionalOnMissingBean
+	public ILoadBalancer ribbonLoadBalancer(IClientConfig config,
+			ServerList<Server> serverList, ServerListFilter<Server> serverListFilter,
+			IRule rule, IPing ping, ServerListUpdater serverListUpdater) {
+		if (this.propertiesFactory.isSet(ILoadBalancer.class, name)) {
+			return this.propertiesFactory.get(ILoadBalancer.class, config, name);
+		}
+		return new ZoneAwareLoadBalancer<>(config, rule, ping, serverList,
+				serverListFilter, serverListUpdater);
+	}
+...
+}
+```
+可以看到 Ribbon 使用的负载均衡器是 ZoneAwareLoadBalancer，这里对这些不在详细说明，想要了解的话，自行阅读源码
+
+**接着接续回到 RibbonLoadBalancerClient 的 excute方法**
+
+在获取到负载均衡器之后，就是 调用 getServer 方法根据服务名获取具体的服务实例，源码如下：
+```
+	protected Server getServer(ILoadBalancer loadBalancer, Object hint) {
+		if (loadBalancer == null) {
+			return null;
+		}
+		// Use 'default' on a null hint, or just pass it on?
+		return loadBalancer.chooseServer(hint != null ? hint : "default");
+	}
+```
+这里也可以看到获取具体服务实例使用的是 NetFlix 的 ILoadBalancer 接口，接口如下
+```
+  ILoadBalancer
+        | 
+        |
+        |
+AbstractLoadBalancer
+        | 
+        |
+        |
+  BaseLoadBalancer
+        |
+        |
+        |
+DynamicServerListLoadBalancer
+        |  
+        |
+        |
+ZoneAwareLoadBalancer
+```
+通过 RibbonClientConfiguration 可知 Ribbon 使用的实现类是：ZoneAwareLoadBalancer，接下来就是发送请求，通过 execute 的请求参数可以看到，请求对象是被处理了的：
+```
+public class LoadBalancerRequestFactory {
+
+	private LoadBalancerClient loadBalancer;
+
+	private List<LoadBalancerRequestTransformer> transformers;
+
+	public LoadBalancerRequestFactory(LoadBalancerClient loadBalancer,
+			List<LoadBalancerRequestTransformer> transformers) {
+		this.loadBalancer = loadBalancer;
+		this.transformers = transformers;
+	}
+
+	public LoadBalancerRequestFactory(LoadBalancerClient loadBalancer) {
+		this.loadBalancer = loadBalancer;
+	}
+
+	public LoadBalancerRequest<ClientHttpResponse> createRequest(
+			final HttpRequest request, final byte[] body,
+			final ClientHttpRequestExecution execution) {
+		return instance -> {
+			HttpRequest serviceRequest = new ServiceRequestWrapper(request, instance,
+					this.loadBalancer);
+			if (this.transformers != null) {
+				for (LoadBalancerRequestTransformer transformer : this.transformers) {
+					serviceRequest = transformer.transformRequest(serviceRequest,
+							instance);
+				}
+			}
+			return execution.execute(serviceRequest, body);
+		};
+	}
+
+}
+```
+在这里，HttpRequest 对象被包装成了 ServiceRequestWrapper，源码如下：
+```
+/**
+ * @author Ryan Baxter
+ */
+public class ServiceRequestWrapper extends HttpRequestWrapper {
+
+	private final ServiceInstance instance;
+
+	private final LoadBalancerClient loadBalancer;
+
+	public ServiceRequestWrapper(HttpRequest request, ServiceInstance instance,
+			LoadBalancerClient loadBalancer) {
+		super(request);
+		this.instance = instance;
+		this.loadBalancer = loadBalancer;
+	}
+
+	@Override
+	public URI getURI() {
+		URI uri = this.loadBalancer.reconstructURI(this.instance, getRequest().getURI());
+		return uri;
+	}
+
+}
+```
+可以看到，在这里 使用负载均衡器的 reconstructURI 方法，重写了 request.getURI
+```
+	public URI reconstructURI(ServiceInstance instance, URI original) {
+		Assert.notNull(instance, "instance can not be null");
+		String serviceId = instance.getServiceId();
+		RibbonLoadBalancerContext context = this.clientFactory
+				.getLoadBalancerContext(serviceId);
+
+		URI uri;
+		Server server;
+		if (instance instanceof RibbonServer) {
+			RibbonServer ribbonServer = (RibbonServer) instance;
+			server = ribbonServer.getServer();
+			uri = updateToSecureConnectionIfNeeded(original, ribbonServer);
+		}
+		else {
+			server = new Server(instance.getScheme(), instance.getHost(),
+					instance.getPort());
+			IClientConfig clientConfig = clientFactory.getClientConfig(serviceId);
+			ServerIntrospector serverIntrospector = serverIntrospector(serviceId);
+			uri = updateToSecureConnectionIfNeeded(original, clientConfig,
+					serverIntrospector, server);
+		}
+		return context.reconstructURIWithServer(server, uri);
+	}
+
+ public URI reconstructURIWithServer(Server server, URI original) {
+        String host = server.getHost();
+        int port = server.getPort();
+        String scheme = server.getScheme();
+        
+        if (host.equals(original.getHost()) 
+                && port == original.getPort()
+                && scheme == original.getScheme()) {
+            return original;
+        }
+        if (scheme == null) {
+            scheme = original.getScheme();
+        }
+        if (scheme == null) {
+            scheme = deriveSchemeAndPortFromPartialUri(original).first();
+        }
+
+        try {
+            StringBuilder sb = new StringBuilder();
+            sb.append(scheme).append("://");
+            if (!Strings.isNullOrEmpty(original.getRawUserInfo())) {
+                sb.append(original.getRawUserInfo()).append("@");
+            }
+            sb.append(host);
+            if (port >= 0) {
+                sb.append(":").append(port);
+            }
+            sb.append(original.getRawPath());
+            if (!Strings.isNullOrEmpty(original.getRawQuery())) {
+                sb.append("?").append(original.getRawQuery());
+            }
+            if (!Strings.isNullOrEmpty(original.getRawFragment())) {
+                sb.append("#").append(original.getRawFragment());
+            }
+            URI newURI = new URI(sb.toString());
+            return newURI;            
+        } catch (URISyntaxException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+```
+这里把通过负载均衡器获取到的具体服务实例处理成具体的请求地址。到这里 @LoadBalanced 注解是 RestTemplate 具有负载均衡能力的过程就介绍完了，略有粗糙，见谅！
+
